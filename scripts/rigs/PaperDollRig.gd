@@ -12,6 +12,7 @@ var visual_root: Node3D
 var flip_pivot: Node3D
 var body_pivot: Node3D
 var neck_joint: Node3D
+var head_sprite: Sprite3D
 var shoulder_f: Node3D
 var elbow_f: Node3D
 var shoulder_b: Node3D
@@ -27,6 +28,17 @@ var _anim_state: String = "idle"
 var _anim_time: float = 0.0
 var _facing: float = 1.0  # +1 right, -1 left
 var _parts_loaded: Dictionary = {}
+
+# Real-time facial expression state
+var _head_textures: Dictionary = {}
+var _active_expr: String = "default"
+var _override_expr: String = ""
+var _override_timer: float = 0.0
+var _blink_wait: float = 2.8
+var _blink_timer: float = 0.0
+var _expr_pop: float = 0.0
+var _expr_tilt: float = 0.0
+var _talk_timer: float = 0.0
 
 
 func setup(p_character_id: String, p_height: float = 1.95) -> void:
@@ -78,7 +90,9 @@ func _ready() -> void:
 
 	# Head (neck) z = +0.05
 	neck_joint = _make_joint(body_pivot, "Neck", Vector3(0.0, rig_height * 0.29, 0.05))
-	_attach_limb(neck_joint, "%s/head.png" % base_dir, rig_height * 0.34, Vector3(0.02, rig_height * 0.15, 0.0))
+	head_sprite = _attach_limb(neck_joint, "%s/head.png" % base_dir, rig_height * 0.34, Vector3(0.02, rig_height * 0.15, 0.0))
+	_load_expression_heads(base_dir)
+	_blink_wait = randf_range(1.6, 4.6)
 
 	# Front arm (shoulder -> elbow) z = +0.07 / +0.08
 	shoulder_f = _make_joint(body_pivot, "ShoulderF", Vector3(0.14, rig_height * 0.22, 0.07))
@@ -145,8 +159,86 @@ func update_billboard(cam: Camera3D, air_height: float = 0.0) -> void:
 		shadow_blob.scale = Vector3((1.15 * shrink) / tw, (0.58 * shrink) / th, 1.0)
 
 
+func _load_expression_heads(base_dir: String) -> void:
+	_head_textures.clear()
+	_head_textures["default"] = head_sprite.texture
+	for expr in ["blink", "attack", "hit", "ko", "happy"]:
+		var p: String = "%s/head_%s.png" % [base_dir, expr]
+		var tex: Texture2D = SpriteLoader.load_png(p)
+		if tex != null:
+			_head_textures[expr] = tex
+
+
+func trigger_expression(expr: String, duration: float = 0.45, talking: bool = false) -> void:
+	_override_expr = expr
+	_override_timer = maxf(_override_timer, duration) if expr == _active_expr else duration
+	if talking:
+		_talk_timer = maxf(_talk_timer, minf(duration, 1.5))
+	_apply_expression(expr, true)
+
+
+func _apply_expression(expr: String, pulse: bool = false) -> void:
+	var target_key: String = expr if _head_textures.has(expr) else "default"
+	if target_key != _active_expr or pulse:
+		_active_expr = target_key
+		if head_sprite != null:
+			var tex: Texture2D = _head_textures.get(target_key, null)
+			if tex != null:
+				head_sprite.texture = tex
+				var h: float = maxf(1.0, float(tex.get_height()))
+				head_sprite.pixel_size = (rig_height * 0.34) / h
+		if pulse:
+			_expr_pop = 1.0
+
+
+func _update_expressions(delta: float) -> void:
+	_expr_pop = maxf(0.0, _expr_pop - delta * 5.8)
+	_talk_timer = maxf(0.0, _talk_timer - delta)
+
+	var desired: String = "default"
+	if _override_timer > 0.0:
+		_override_timer -= delta
+		desired = _override_expr
+		if _override_timer <= 0.0:
+			_override_expr = ""
+	else:
+		# Tie automatic state expressions directly to current rig action
+		if _anim_state in ["punch_1", "punch_2", "kick", "grab_carry"]:
+			desired = "attack"
+		elif _anim_state == "hit":
+			desired = "hit"
+		elif _anim_state == "knockdown":
+			desired = "ko"
+		else:
+			# Real-time natural idle blinking
+			if _blink_timer > 0.0:
+				_blink_timer -= delta
+				desired = "blink"
+			else:
+				_blink_wait -= delta
+				if _blink_wait <= 0.0:
+					_blink_timer = 0.13
+					_blink_wait = randf_range(2.2, 5.2)
+					desired = "blink"
+
+	if desired != _active_expr:
+		var use_pulse: bool = (desired != "blink" and _active_expr != "blink")
+		_apply_expression(desired, use_pulse)
+
+	# Smooth anime reactive tilt per emotion
+	var tilt_target: float = 0.0
+	match _active_expr:
+		"attack": tilt_target = -0.14
+		"hit": tilt_target = 0.24
+		"ko": tilt_target = 0.18
+		"happy": tilt_target = sin(_anim_time * 7.5) * 0.08
+		"blink": tilt_target = -0.04
+	_expr_tilt = lerpf(_expr_tilt, tilt_target, minf(1.0, delta * 14.0))
+
+
 func _process(delta: float) -> void:
 	_anim_time += delta
+	_update_expressions(delta)
 	_pose_joints(_anim_state, _anim_time)
 
 
@@ -277,7 +369,13 @@ func _pose_joints(state: String, t: float) -> void:
 
 	body_pivot.position.y = base_y + b_off_y
 	body_pivot.rotation.z = b_rot
-	neck_joint.rotation.z = n_rot
+	var talk_bob: float = absf(sin(_anim_time * 18.0)) * 0.022 if _talk_timer > 0.0 else 0.0
+	neck_joint.position.y = rig_height * 0.29 + talk_bob
+	neck_joint.rotation.z = n_rot + _expr_tilt
+	if _active_expr in ["hit", "blink", "ko"]:
+		neck_joint.scale = Vector3(1.0 + _expr_pop * 0.12, 1.0 - _expr_pop * 0.10, 1.0)
+	else:
+		neck_joint.scale = Vector3(1.0 - _expr_pop * 0.07, 1.0 + _expr_pop * 0.11, 1.0)
 	shoulder_f.rotation.z = sf
 	elbow_f.rotation.z = ef
 	shoulder_b.rotation.z = sb

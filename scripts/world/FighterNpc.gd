@@ -63,6 +63,8 @@ func _ready() -> void:
 
 
 func get_greeting() -> String:
+	if rig:
+		rig.trigger_expression("happy", 2.4, true)
 	if _lines.is_empty():
 		return "Ready for After Bell Brawl?"
 	return _lines[randi() % _lines.size()]
@@ -76,9 +78,11 @@ func take_damage(amount: float, knock_dir: Vector3, heavy: bool = false) -> void
 	if heavy or hp <= 0.0:
 		_knockdown_t = 2.0 if hp <= 0.0 else 1.15
 		rig.set_anim("knockdown", true)
+		rig.trigger_expression("ko", _knockdown_t)
 	else:
 		_hit_stun = 0.28
 		rig.set_anim("hit", true)
+		rig.trigger_expression("hit", 0.35)
 
 
 func _physics_process(delta: float) -> void:
@@ -131,6 +135,7 @@ func _physics_process(delta: float) -> void:
 			rig.set_facing(to_p.x)
 			var is_kick: bool = randf() < 0.3
 			rig.set_anim("kick" if is_kick else "punch_1", true)
+			rig.trigger_expression("attack", 0.38)
 			AudioManager.play_sfx("punch_light", -5.0, randf_range(0.88, 1.05))
 			attack_hit.emit(self, player, (global_position + player.global_position) * 0.5 + Vector3(0.0, 0.9, 0.0), is_kick, 8.0 if is_kick else 5.0)
 		else:

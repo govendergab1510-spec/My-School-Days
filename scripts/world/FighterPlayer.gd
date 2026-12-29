@@ -182,6 +182,7 @@ func do_punch() -> void:
 	_attack_timer = 0.28 if is_heavy else 0.19
 	var anim_name: String = "kick" if is_heavy else ("punch_1" if _combo_step == 1 else "punch_2")
 	rig.set_anim(anim_name, true)
+	rig.trigger_expression("attack", 0.42 if is_heavy else 0.28)
 	spirit = clampf(spirit + (6.0 if is_heavy else 3.0), 0.0, max_spirit)
 	stats_changed.emit(hp, max_hp, spirit, max_spirit)
 
@@ -216,6 +217,7 @@ func do_grab_or_talk() -> void:
 		var d: ThrowableDesk = carried_desk
 		carried_desk = null
 		d.throw_forward(world_ref, dir, launch_pos)
+		rig.trigger_expression("attack", 0.45)
 		AudioManager.play_voice("player_throw")
 		return
 
@@ -231,6 +233,7 @@ func do_grab_or_talk() -> void:
 	if nearest_desk != null:
 		carried_desk = nearest_desk
 		nearest_desk.pick_up(rig.carry_anchor, self)
+		rig.trigger_expression("attack", 0.35)
 		AudioManager.play_sfx("ui_click", -2.0, 0.9)
 		return
 
@@ -245,6 +248,7 @@ func do_grab_or_talk() -> void:
 				nearest_npc = f
 	if nearest_npc != null:
 		var line: String = nearest_npc.get_greeting()
+		rig.trigger_expression("happy", 1.8, true)
 		AudioManager.play_voice(nearest_npc.voice_id)
 		spoke_line.emit(nearest_npc.display_name, line)
 		spirit = clampf(spirit + 8.0, 0.0, max_spirit)
@@ -261,9 +265,11 @@ func take_damage(amount: float, knock_dir: Vector3, heavy: bool = false) -> void
 	if heavy or hp <= 0.0:
 		_knockdown_timer = 1.45
 		rig.set_anim("knockdown", true)
+		rig.trigger_expression("ko", 1.45)
 	else:
 		_hit_stun = 0.25
 		rig.set_anim("hit", true)
+		rig.trigger_expression("hit", 0.35)
 	stats_changed.emit(hp, max_hp, spirit, max_spirit)
 	if hp <= 0.0:
 		AudioManager.play_sfx("ko_ding", 0.0)
